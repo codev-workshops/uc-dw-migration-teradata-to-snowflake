@@ -1,7 +1,48 @@
 /**********************************************************************
- * MACRO_AML_SCREENING
- * Anti-Money Laundering screening macro
- * Identifies suspicious transaction patterns
+ * OBJECT    : BANKING_DW.AML_SCREENING
+ * TYPE      : Macro - anti-money-laundering screening
+ * FILE      : dml/macros/macro_aml_screening.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Screens recent transactions for three AML patterns and returns one
+ *   result set per pattern for compliance review: STRUCTURING,
+ *   RAPID_MOVEMENT and NEW_CUSTOMER_INTL. Run daily from
+ *   dml/scripts/bteq_extract_report.btq as
+ *   EXEC BANKING_DW.AML_SCREENING(CURRENT_DATE, 30, 50000.00).
+ *
+ * SOURCE OBJECTS
+ *   - FACT_TRANSACTION, DIM_ACCOUNT (current), DIM_CUSTOMER (current)
+ *
+ * OUTPUT
+ *   - Three result sets (no table writes), each tagged with PATTERN_TYPE
+ *
+ * PARAMETERS
+ *   - screening_date   DATE           DEFAULT DATE (today)
+ *   - lookback_days    INTEGER        DEFAULT 30
+ *   - amount_threshold DECIMAL(15,2)  DEFAULT 50000.00 (NOK)
+ *   Window for all patterns: screening_date - lookback_days .. screening_date
+ *
+ * KEY BUSINESS RULES
+ *   - Pattern 1 STRUCTURING: CREDIT/DEBIT transactions with
+ *     BASE_CURRENCY_AMOUNT between 80% and 100% of amount_threshold,
+ *     3 or more per customer/account in the window
+ *   - Pattern 2 RAPID_MOVEMENT: CREDIT >= amount_threshold followed by a
+ *     DEBIT/TRANSFER >= 90% of amount_threshold on the same account with
+ *     DEBIT_DATE between CREDIT_DATE and CREDIT_DATE + 3 (date, not time)
+ *   - Pattern 3 NEW_CUSTOMER_INTL: ONBOARDING_DATE >= screening_date - 90
+ *     (within 90 days inclusive, no upper bound) with international transactions totalling
+ *     >= amount_threshold in the window
+ *   - All amounts are NOK base-currency amounts
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE MACRO -> CREATE OR REPLACE PROCEDURE (Snowflake has no macros)
+ *   - Multi-statement macro with 3 result sets -> a procedure returns one
+ *     result: split into 3 procedures/views or UNION ALL to a common shape
+ *   - :param references -> procedure arguments / bind variables
+ *   - DEFAULT DATE -> DEFAULT CURRENT_DATE() (procedure argument defaults)
+ *   - SEL -> SELECT, (FORMAT ...) -> TO_CHAR or remove
+ *   - DATE +/- INTEGER -> DATEADD('day', ...), DATE - DATE -> DATEDIFF
  **********************************************************************/
 
 REPLACE MACRO BANKING_DW.AML_SCREENING (

@@ -1,7 +1,55 @@
 /**********************************************************************
- * SP_MONTHLY_SNAPSHOT
- * Calculates month-end account snapshots from transaction data
- * Uses Teradata OLAP functions, volatile tables, and MERGE
+ * OBJECT    : BANKING_DW.SP_MONTHLY_SNAPSHOT
+ * TYPE      : Stored procedure - month-end snapshot
+ * FILE      : dml/stored_procedures/sp_monthly_snapshot.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Builds or refreshes the month-end snapshot for one calendar month:
+ *   aggregates the month's transactions per account in a volatile table and
+ *   MERGEs one row per current ACTIVE/DORMANT account into
+ *   FACT_MONTHLY_ACCOUNT_SNAPSHOT (re-runnable for the same month).
+ *
+ * SOURCE OBJECTS
+ *   - BANKING_DW.FACT_TRANSACTION (transactions in the month)
+ *   - BANKING_DW.DIM_ACCOUNT (current rows), BANKING_DW.DIM_CUSTOMER
+ *   - BANKING_DW.FACT_MONTHLY_ACCOUNT_SNAPSHOT (prior month, opening balance)
+ *   - VT_TXN_AGGREGATES (volatile work table created and dropped here)
+ *
+ * TARGET OBJECTS
+ *   - BANKING_DW.FACT_MONTHLY_ACCOUNT_SNAPSHOT (MERGE: update or insert)
+ *
+ * PARAMETERS
+ *   - IN  p_snapshot_year   INTEGER  e.g. 2026
+ *   - IN  p_snapshot_month  INTEGER  1-12
+ *   - IN  p_batch_id        BIGINT   ETL batch id
+ *   - OUT p_rows_merged     INTEGER  rows updated + inserted
+ *   - OUT p_return_code     INTEGER  0 = success
+ *
+ * KEY BUSINESS RULES
+ *   - Period = first to last day of the month, SNAPSHOT_DATE = last day,
+ *     SNAPSHOT_MONTH_KEY = year * 100 + month
+ *   - Debits = ABS(DEBIT + FEE amounts), credits = CREDIT + INTEREST amounts
+ *   - INTEREST_EARNED = positive INTEREST, INTEREST_CHARGED = ABS(negative
+ *     INTEREST), FEES_CHARGED = ABS(FEE)
+ *   - OPENING_BALANCE = prior snapshot CLOSING_BALANCE (0 if none),
+ *     CLOSING_BALANCE = opening + credits - debits
+ *   - DAYS_IN_OVERDRAFT = count of transactions with negative running balance
+ *   - DAYS_DORMANT = days in month when there were no transactions, else 0
+ *   - Accounts in scope: CURRENT_FLAG = 'Y', status ACTIVE or DORMANT
+ *   - MERGE key: (ACCOUNT_KEY, SNAPSHOT_MONTH_KEY)
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE PROCEDURE -> CREATE OR REPLACE PROCEDURE ... LANGUAGE SQL
+ *   - CREATE VOLATILE TABLE ... WITH DATA PRIMARY INDEX ON COMMIT PRESERVE
+ *     ROWS -> CREATE TEMPORARY TABLE ... AS SELECT (drop PI and ON COMMIT)
+ *   - CAST(string AS DATE FORMAT 'YYYY-MM-DD') with TRIM(x (FORMAT '9999'))
+ *     -> DATE_FROM_PARTS(p_snapshot_year, p_snapshot_month, 1)
+ *   - ADD_MONTHS(d, 1) - 1 -> LAST_DAY(d)
+ *   - ZEROIFNULL -> supported, expr (SMALLINT) casts -> ::SMALLINT
+ *   - ACTIVITY_COUNT -> SQLROWCOUNT
+ *   - MERGE INTO -> supported, SEL -> SELECT
+ *   - COLLECT STATISTICS -> remove
  **********************************************************************/
 
 REPLACE PROCEDURE BANKING_DW.SP_MONTHLY_SNAPSHOT(

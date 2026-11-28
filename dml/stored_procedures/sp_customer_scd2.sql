@@ -1,7 +1,51 @@
 /**********************************************************************
- * SP_CUSTOMER_SCD2
- * Applies SCD Type 2 changes to the customer dimension
- * Uses Teradata MERGE with complex WHEN logic
+ * OBJECT    : BANKING_DW.SP_CUSTOMER_SCD2
+ * TYPE      : Stored procedure - SCD Type 2 load
+ * FILE      : dml/stored_procedures/sp_customer_scd2.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Applies SCD Type 2 changes from the customer staging table to
+ *   DIM_CUSTOMER: expires current rows whose tracked attributes changed and
+ *   inserts new current versions for changed and brand-new customers.
+ *   Called from dml/scripts/bteq_daily_load.btq (Step 3).
+ *
+ * SOURCE OBJECTS
+ *   - BANKING_DW.STG_CUSTOMER (staging, DDL not in this repo)
+ *   - BANKING_DW.DIM_CUSTOMER (current and expired versions)
+ *
+ * TARGET OBJECTS
+ *   - BANKING_DW.DIM_CUSTOMER (UPDATE expired rows, INSERT new versions)
+ *
+ * PARAMETERS
+ *   - IN  p_batch_id      BIGINT   ETL batch id stamped on changed rows
+ *   - OUT p_new_rows      INTEGER  rows inserted (new + changed versions)
+ *   - OUT p_changed       INTEGER  current rows expired
+ *   - OUT p_return_code   INTEGER  0 = success
+ *
+ * KEY BUSINESS RULES
+ *   - Change detection (any differs): CUSTOMER_SEGMENT, RISK_SCORE,
+ *     CREDIT_RATING, KYC_STATUS, ADDRESS_LINE_1, CITY, STATE_PROVINCE,
+ *     POSTAL_CODE, MARITAL_STATUS, PHONE_NUMBER and EMAIL_ADDRESS
+ *     (the last two compared null-safe via COALESCE)
+ *   - Expire: CURRENT_FLAG = 'N', EFFECTIVE_TO = run timestamp
+ *   - New version: CURRENT_FLAG = 'Y', EFFECTIVE_FROM = run timestamp,
+ *     EFFECTIVE_TO = 9999-12-31 23:59:59, IS_ACTIVE = 1,
+ *     LAST_REVIEW_DATE = CURRENT_DATE
+ *   - ONBOARDING_DATE kept from the latest expired version, else CURRENT_DATE
+ *   - COUNTRY_CODE defaults to 'NOR' when null in staging
+ *   - Inserted only for CUSTOMER_IDs with no current row after step 1
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE PROCEDURE -> CREATE OR REPLACE PROCEDURE ... LANGUAGE SQL
+ *     (Snowflake Scripting), OUT params -> return a value or OBJECT
+ *   - UPDATE tgt FROM (subquery) src SET ... -> UPDATE tgt SET ... FROM
+ *     (subquery) src WHERE ...
+ *   - ACTIVITY_COUNT -> SQLROWCOUNT
+ *   - SEL -> SELECT
+ *   - QUALIFY placed before WHERE -> move after WHERE
+ *   - COLLECT STATISTICS -> remove
+ *   - Alternative: rewrite steps 1 and 2 as a single MERGE
  **********************************************************************/
 
 REPLACE PROCEDURE BANKING_DW.SP_CUSTOMER_SCD2(
