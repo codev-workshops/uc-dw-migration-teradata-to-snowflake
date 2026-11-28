@@ -1,7 +1,56 @@
 /**********************************************************************
- * SP_LOAD_DAILY_TRANSACTIONS
- * Loads daily transaction data from staging to fact table
- * Uses Teradata-specific MERGE, ACTIVITY_COUNT, and error handling
+ * OBJECT    : BANKING_DW.SP_LOAD_DAILY_TRANSACTIONS
+ * TYPE      : Stored procedure - daily fact load
+ * FILE      : dml/stored_procedures/sp_load_daily_transactions.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Loads one business day of staged transactions into FACT_TRANSACTION:
+ *   rejects rows with unknown accounts, resolves surrogate keys, converts
+ *   amounts to NOK and logs start, completion and errors to ETL_LOG.
+ *   Called from dml/scripts/bteq_daily_load.btq (Step 4).
+ *
+ * SOURCE OBJECTS
+ *   - BANKING_DW.STG_TRANSACTIONS (rows with LOAD_DATE = p_batch_date)
+ *   - BANKING_DW.DIM_ACCOUNT (current), BANKING_DW.DIM_CUSTOMER (current)
+ *   - BANKING_DW.DIM_EXCHANGE_RATES (FROM_CURRENCY -> NOK by RATE_DATE)
+ *     (staging, FX and log tables are not defined in this repo)
+ *
+ * TARGET OBJECTS
+ *   - BANKING_DW.FACT_TRANSACTION (INSERT valid rows)
+ *   - BANKING_DW.STG_TRANSACTION_ERRORS (INSERT rejected rows)
+ *   - BANKING_DW.ETL_LOG (INFO start/end, ERROR on exception)
+ *
+ * PARAMETERS
+ *   - IN  p_batch_date     DATE     business date to load
+ *   - IN  p_batch_id       BIGINT   ETL batch id
+ *   - OUT p_rows_inserted  INTEGER  rows inserted into FACT_TRANSACTION
+ *   - OUT p_rows_rejected  INTEGER  rows written to STG_TRANSACTION_ERRORS
+ *   - OUT p_return_code    INTEGER  0 = success, else SQLCODE
+ *
+ * KEY BUSINESS RULES
+ *   - Reject rule: ACCOUNT_ID not in current DIM_ACCOUNT ->
+ *     ERROR_REASON = 'INVALID_ACCOUNT'
+ *   - ACCOUNT_KEY, PRODUCT_ID, BRANCH_ID from current DIM_ACCOUNT,
+ *     CUSTOMER_KEY from current DIM_CUSTOMER (via CUSTOMER_ID)
+ *   - DATE_KEY = YYYYMMDD of TRANSACTION_DATE, TRANSACTION_TS = date + time
+ *   - BASE_CURRENCY_AMOUNT = amount * rate for non-NOK, else amount
+ *   - IS_INTERNATIONAL = 1 when currency <> 'NOK'
+ *   - Any SQL exception: exit handler sets p_return_code = SQLCODE and
+ *     writes an ERROR row to ETL_LOG
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE PROCEDURE -> CREATE OR REPLACE PROCEDURE ... LANGUAGE SQL
+ *   - DECLARE EXIT HANDLER FOR SQLEXCEPTION -> EXCEPTION WHEN OTHER THEN
+ *     block, SQLCODE -> SQLCODE / SQLERRM
+ *   - ACTIVITY_COUNT -> SQLROWCOUNT
+ *   - SEL -> SELECT, ZEROIFNULL -> supported
+ *   - (FORMAT '-999999') / (FORMAT 'Z(9)9') casts -> TO_CHAR / ::VARCHAR
+ *   - date (TIMESTAMP(6)) + (time - TIME '00:00:00' HOUR TO SECOND) ->
+ *     TIMESTAMP_NTZ_FROM_PARTS(date, time)
+ *   - CAST(date AS DATE FORMAT 'YYYYMMDD') -> TO_NUMBER(TO_CHAR(d, 'YYYYMMDD'))
+ *   - (ts - ts) SECOND(4) interval -> DATEDIFF('second', ...)
+ *   - COLLECT STATISTICS -> remove
  **********************************************************************/
 
 REPLACE PROCEDURE BANKING_DW.SP_LOAD_DAILY_TRANSACTIONS(

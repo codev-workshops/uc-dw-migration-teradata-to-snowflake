@@ -1,6 +1,58 @@
 /**********************************************************************
- * DIM_ACCOUNT — Account Dimension
- * Teradata MULTISET table with composite primary index
+ * OBJECT    : BANKING_DW.DIM_ACCOUNT
+ * TYPE      : Table - SCD Type 2 account dimension
+ * FILE      : ddl/tables/02_dim_account.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Account dimension describing every deposit, lending, card and investment
+ *   account: type, currency, status, rates, limits, owning branch, product
+ *   and relationship manager. SCD Type 2 for status and rate changes.
+ *   Grain: one row per account per version.
+ *
+ * SOURCE OBJECTS (LOADED BY)
+ *   - Account source feed (no load procedure for this table in this repo)
+ *
+ * TARGET / DEPENDENT OBJECTS
+ *   - FACT_TRANSACTION.ACCOUNT_KEY, FACT_MONTHLY_ACCOUNT_SNAPSHOT.ACCOUNT_KEY
+ *   - SP_LOAD_DAILY_TRANSACTIONS (resolves ACCOUNT_ID -> ACCOUNT_KEY)
+ *   - SP_MONTHLY_SNAPSHOT, VW_CUSTOMER_360, VW_REGULATORY_LARGE_TRANSACTIONS
+ *   - Macros AML_SCREENING, CUSTOMER_TXN_HISTORY, DAILY_BALANCE_CHECK
+ *
+ * KEYS AND PHYSICAL DESIGN
+ *   - Surrogate key : ACCOUNT_KEY (BIGINT identity, one per version)
+ *   - Natural key   : ACCOUNT_ID (VARCHAR(20))
+ *   - Foreign keys  : CUSTOMER_ID -> DIM_CUSTOMER.CUSTOMER_ID (natural key),
+ *     PRODUCT_ID -> DIM_PRODUCT, BRANCH_ID -> DIM_BRANCH
+ *   - UPI_ACCOUNT_KEY on ACCOUNT_KEY (single-column UPI)
+ *   - Secondary indexes: NUPI_ACCOUNT_ID, IDX_ACCT_CUSTOMER, IDX_ACCT_TYPE,
+ *     IDX_ACCT_BRANCH
+ *   - PPI: RANGE_N on OPENING_DATE, yearly, 2000-01-01 to 2030-12-31
+ *
+ * PARAMETERS
+ *   None (table DDL).
+ *
+ * KEY BUSINESS RULES
+ *   - ACCOUNT_TYPE: CHECKING, SAVINGS, LOAN, CREDIT_CARD, MORTGAGE, DEPOSIT,
+ *     INVESTMENT
+ *   - ACCOUNT_SUBTYPE: PERSONAL, BUSINESS, JOINT, TRUST
+ *   - ACCOUNT_STATUS: ACTIVE (default), DORMANT, CLOSED, FROZEN, SUSPENDED
+ *   - CURRENCY_CODE: NOK (default), EUR, USD, GBP, SEK, DKK
+ *   - OVERDRAFT_LIMIT defaults to 0, IS_JOINT_ACCOUNT default 0,
+ *     TAX_REPORTING_FLAG default 1
+ *   - SCD2 columns: EFFECTIVE_FROM, EFFECTIVE_TO, CURRENT_FLAG ('Y'/'N')
+ *   - No CUSTOMER_KEY column: link to customers via CUSTOMER_ID
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - CREATE MULTISET TABLE -> CREATE TABLE
+ *   - NO FALLBACK, NO BEFORE/AFTER JOURNAL, CHECKSUM, MERGEBLOCKRATIO -> remove
+ *   - GENERATED ALWAYS AS IDENTITY -> IDENTITY(1,1) / AUTOINCREMENT
+ *   - UNIQUE PRIMARY INDEX -> PRIMARY KEY (ACCOUNT_KEY), informational only
+ *   - Secondary INDEX definitions -> remove
+ *   - PARTITION BY RANGE_N -> remove, optionally CLUSTER BY (OPENING_DATE)
+ *   - COMPRESS -> remove, DATE FORMAT -> DATE, BYTEINT -> NUMBER
+ *   - NOT CASESPECIFIC -> COLLATE 'en-ci' or UPPER()/LOWER()
+ *   - COLLECT STATISTICS -> remove
  **********************************************************************/
 
 CREATE MULTISET TABLE BANKING_DW.DIM_ACCOUNT, NO FALLBACK,

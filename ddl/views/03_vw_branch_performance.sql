@@ -1,6 +1,48 @@
 /**********************************************************************
- * VW_BRANCH_PERFORMANCE — Branch Performance Dashboard View
- * Uses OLAP functions, CSUM, MAVG, and Teradata-specific syntax
+ * OBJECT    : BANKING_DW.VW_BRANCH_PERFORMANCE
+ * TYPE      : View - branch performance dashboard
+ * FILE      : ddl/views/03_vw_branch_performance.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Monthly branch KPI view for the last 24 months: accounts and customers
+ *   serviced, deposits, volume, fees, interest income, cumulative fees,
+ *   3-month moving average volume and ranking within region.
+ *   Grain: one row per active branch per snapshot month.
+ *
+ * SOURCE OBJECTS
+ *   - FACT_MONTHLY_ACCOUNT_SNAPSHOT
+ *   - DIM_BRANCH (on BRANCH_ID, IS_ACTIVE = 1)
+ *   - DIM_DATE (on CALENDAR_DATE = SNAPSHOT_DATE)
+ *
+ * OUTPUT
+ *   - BRANCH_ID, BRANCH_NAME, BRANCH_TYPE, REGION, CITY, SNAPSHOT_MONTH_KEY,
+ *     MONTH_LABEL, ACCOUNTS_SERVICED, CUSTOMERS_SERVICED, TOTAL_DEPOSITS,
+ *     TOTAL_VOLUME, TOTAL_FEES_EARNED, TOTAL_INTEREST_INCOME,
+ *     AVG_ACCOUNT_BALANCE, CUMULATIVE_FEES_YTD, MOVING_AVG_VOLUME_3M,
+ *     REGION_DEPOSIT_RANK, PCT_OF_REGION_DEPOSITS
+ *
+ * PARAMETERS
+ *   None (view).
+ *
+ * KEY BUSINESS RULES
+ *   - Window: SNAPSHOT_DATE >= ADD_MONTHS(CURRENT_DATE, -24)
+ *   - TOTAL_DEPOSITS = SUM(CLOSING_BALANCE), TOTAL_VOLUME = debits + credits
+ *   - REGION_DEPOSIT_RANK ranks deposits within REGION and month
+ *   - PCT_OF_REGION_DEPOSITS = branch deposits / region deposits * 100
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE VIEW -> CREATE OR REPLACE VIEW
+ *   - LOCKING ROW FOR ACCESS -> remove, SEL -> SELECT
+ *   - CSUM(expr, sort) -> SUM(expr) OVER (PARTITION BY ... ORDER BY
+ *     SNAPSHOT_MONTH_KEY ROWS UNBOUNDED PRECEDING)
+ *   - MAVG(expr, 3, sort) -> AVG(expr) OVER (PARTITION BY ... ORDER BY
+ *     SNAPSHOT_MONTH_KEY ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+ *   - Teradata uses GROUP BY as the reset group for CSUM/MAVG, confirm the
+ *     intended partition (likely BRANCH_ID) before converting
+ *   - NULLIFZERO -> supported (or NULLIF(x, 0))
+ *   - (FORMAT ...) / TRIM(year (FORMAT '9999')) -> TO_CHAR
+ *   - ADD_MONTHS, RANK() OVER, nested SUM(SUM()) OVER -> supported
  **********************************************************************/
 
 REPLACE VIEW BANKING_DW.VW_BRANCH_PERFORMANCE AS

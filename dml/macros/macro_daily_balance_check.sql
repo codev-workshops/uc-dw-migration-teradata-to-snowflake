@@ -1,7 +1,42 @@
 /**********************************************************************
- * MACRO_DAILY_BALANCE_CHECK
- * Teradata macro for daily balance reconciliation
- * Macros are a Teradata-specific feature with no direct Snowflake equivalent
+ * OBJECT    : BANKING_DW.DAILY_BALANCE_CHECK
+ * TYPE      : Macro - daily balance reconciliation
+ * FILE      : dml/macros/macro_daily_balance_check.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Daily balance reconciliation run after the transaction load
+ *   (dml/scripts/bteq_daily_load.btq, Step 5). Returns a balance summary by
+ *   account type and currency, and an alert list of non-credit accounts
+ *   with a negative balance.
+ *
+ * SOURCE OBJECTS
+ *   - DIM_ACCOUNT (current), DIM_CUSTOMER (current), FACT_TRANSACTION
+ *
+ * OUTPUT
+ *   - Result set 1 BALANCE_SUMMARY: count, total, avg, min, max balance per
+ *     ACCOUNT_TYPE and CURRENCY_CODE
+ *   - Result set 2 NEGATIVE_BALANCE_ALERT: account, customer, balance,
+ *     OVERDRAFT_LIMIT, OVER_LIMIT_AMOUNT
+ *
+ * PARAMETERS
+ *   - check_date DATE required (no default)
+ *
+ * KEY BUSINESS RULES
+ *   - Balance = RUNNING_BALANCE of each account's last transaction
+ *     (latest TRANSACTION_TS) on check_date
+ *   - Summary covers ACCOUNT_STATUS = 'ACTIVE' accounts only
+ *   - Alerts exclude CREDIT_CARD and LOAN accounts (negative is normal)
+ *   - OVER_LIMIT_AMOUNT = RUNNING_BALANCE - OVERDRAFT_LIMIT
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE MACRO -> CREATE OR REPLACE PROCEDURE (one result set per
+ *     procedure, so split or UNION ALL)
+ *   - :param references -> procedure arguments
+ *   - SEL -> SELECT, (FORMAT ...) -> TO_CHAR or remove
+ *   - QUALIFY placed before GROUP BY -> Snowflake requires QUALIFY after
+ *     GROUP BY/HAVING and evaluates it after aggregation, so pick the
+ *     latest row per account in a CTE first, then aggregate
  **********************************************************************/
 
 REPLACE MACRO BANKING_DW.DAILY_BALANCE_CHECK (
