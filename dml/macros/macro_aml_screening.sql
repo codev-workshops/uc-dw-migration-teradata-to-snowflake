@@ -28,10 +28,10 @@
  *     BASE_CURRENCY_AMOUNT between 80% and 100% of amount_threshold,
  *     3 or more per customer/account in the window
  *   - Pattern 2 RAPID_MOVEMENT: CREDIT >= amount_threshold followed by a
- *     DEBIT/TRANSFER >= 90% of amount_threshold on the same account within
- *     0-3 days of the credit
- *   - Pattern 3 NEW_CUSTOMER_INTL: customer onboarded < 90 days before
- *     screening_date with international transactions totalling
+ *     DEBIT/TRANSFER >= 90% of amount_threshold on the same account with
+ *     DEBIT_DATE between CREDIT_DATE and CREDIT_DATE + 3 (date, not time)
+ *   - Pattern 3 NEW_CUSTOMER_INTL: ONBOARDING_DATE >= screening_date - 90
+ *     (within 90 days inclusive, no upper bound) with international transactions totalling
  *     >= amount_threshold in the window
  *   - All amounts are NOK base-currency amounts
  *

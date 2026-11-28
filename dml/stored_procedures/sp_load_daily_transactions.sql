@@ -30,7 +30,8 @@
  *
  * KEY BUSINESS RULES
  *   - Reject rule: ACCOUNT_ID not in current DIM_ACCOUNT ->
- *     ERROR_REASON = 'INVALID_ACCOUNT'
+ *     ERROR_REASON = 'INVALID_ACCOUNT'. The load also requires a current
+ *     DIM_CUSTOMER row, so valid-account rows without one are dropped
  *   - ACCOUNT_KEY, PRODUCT_ID, BRANCH_ID from current DIM_ACCOUNT,
  *     CUSTOMER_KEY from current DIM_CUSTOMER (via CUSTOMER_ID)
  *   - DATE_KEY = YYYYMMDD of TRANSACTION_DATE, TRANSACTION_TS = date + time

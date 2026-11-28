@@ -31,7 +31,7 @@ The daily batch ([`dml/scripts/bteq_daily_load.btq`](dml/scripts/bteq_daily_load
 2. Run `SP_LOAD_DAILY_TRANSACTIONS`.
 3. Run the `DAILY_BALANCE_CHECK` macro.
 
-[`dml/scripts/bteq_extract_report.btq`](dml/scripts/bteq_extract_report.btq) then exports the regulatory and branch views and runs `AML_SCREENING`.
+The daily batch does not call the monthly extract. [`dml/scripts/bteq_extract_report.btq`](dml/scripts/bteq_extract_report.btq) is a separate script. It always exports the last month of `VW_REGULATORY_LARGE_TRANSACTIONS`. Only when that export returns rows does it go on to export `VW_BRANCH_PERFORMANCE` and run `AML_SCREENING`; otherwise it jumps to `NODATA`.
 
 ### Conventions
 
@@ -68,7 +68,7 @@ The daily batch ([`dml/scripts/bteq_daily_load.btq`](dml/scripts/bteq_daily_load
 
 ## Keys and relationships
 
-This section expands the ER diagram in [`schemas/er_diagram.md`](schemas/er_diagram.md). No foreign keys are declared in the DDL; the relationships below are enforced only by the load procedures.
+This section expands the ER diagram in [`schemas/er_diagram.md`](schemas/er_diagram.md). No foreign keys are declared in the DDL, so the relationships below are **logical**. `SP_LOAD_DAILY_TRANSACTIONS` resolves `ACCOUNT_KEY`/`CUSTOMER_KEY` through inner joins to the current dimension rows. It copies `PRODUCT_ID`/`BRANCH_ID` and derives `DATE_KEY` without checking that they exist in `DIM_PRODUCT`, `DIM_BRANCH` or `DIM_DATE`.
 
 ### Surrogate and natural keys
 
@@ -488,7 +488,7 @@ Source: [`ddl/views/01_vw_customer_360.sql`](ddl/views/01_vw_customer_360.sql)
 Source: [`ddl/views/02_vw_regulatory_large_transactions.sql`](ddl/views/02_vw_regulatory_large_transactions.sql)
 
 - **Purpose:** Regulatory extract of transactions above NOK thresholds or flagged as suspicious.
-- **Grain:** One row per `TRANSACTION_ID`, deduplicated to the highest `ETL_BATCH_ID`.
+- **Grain:** One row per `TRANSACTION_ID`: the highest `ETL_BATCH_ID` among the rows that pass the inclusion filter (`QUALIFY` runs after `WHERE`).
 - **Source tables:**
   - `FACT_TRANSACTION`
   - `DIM_ACCOUNT` (current, on `ACCOUNT_KEY`)
@@ -564,8 +564,8 @@ EXEC BANKING_DW.AML_SCREENING(screening_date, lookback_days, amount_threshold)
 | Pattern | Rule | Output columns |
 |---|---|---|
 | `STRUCTURING` | `CREDIT`/`DEBIT` transactions with `BASE_CURRENCY_AMOUNT` between 80% and 100% of the threshold, **3 or more** per customer + account | `CUSTOMER_ID`, `CUSTOMER_NAME`, `KYC_STATUS`, `ACCOUNT_ID`, `TXN_COUNT`, `TOTAL_AMOUNT`, `AVG_AMOUNT`, `LAST_TXN_DATE` |
-| `RAPID_MOVEMENT` | A `CREDIT` ≥ threshold followed by a `DEBIT`/`TRANSFER` ≥ 90% of the threshold on the same account **within 0–3 days** | `CUSTOMER_ID`, `CUSTOMER_NAME`, `ACCOUNT_ID`, `CREDIT_DATE`, `CREDIT_AMOUNT`, `DEBIT_DATE`, `DEBIT_AMOUNT`, `DAYS_BETWEEN` |
-| `NEW_CUSTOMER_INTL` | Customer onboarded **less than 90 days** before `screening_date`, with international transactions in the window totalling ≥ threshold | `CUSTOMER_ID`, `CUSTOMER_NAME`, `ONBOARDING_DATE`, `DAYS_SINCE_ONBOARD`, `KYC_STATUS`, `INTL_TXN_COUNT`, `TOTAL_INTL_AMOUNT` |
+| `RAPID_MOVEMENT` | A `CREDIT` ≥ threshold followed by a `DEBIT`/`TRANSFER` ≥ 90% of the threshold on the same account with `DEBIT_DATE` between `CREDIT_DATE` and `CREDIT_DATE + 3` (compared by **date**, not timestamp) | `CUSTOMER_ID`, `CUSTOMER_NAME`, `ACCOUNT_ID`, `CREDIT_DATE`, `CREDIT_AMOUNT`, `DEBIT_DATE`, `DEBIT_AMOUNT`, `DAYS_BETWEEN` |
+| `NEW_CUSTOMER_INTL` | Customer with `ONBOARDING_DATE >= screening_date - 90` (within 90 days **inclusive**, with no upper bound), with international transactions in the window totalling ≥ threshold | `CUSTOMER_ID`, `CUSTOMER_NAME`, `ONBOARDING_DATE`, `DAYS_SINCE_ONBOARD`, `KYC_STATUS`, `INTL_TXN_COUNT`, `TOTAL_INTL_AMOUNT` |
 
 The macro is invoked from [`bteq_extract_report.btq`](dml/scripts/bteq_extract_report.btq) as `EXEC BANKING_DW.AML_SCREENING(CURRENT_DATE, 30, 50000.00)`.
 
@@ -673,7 +673,7 @@ CALL BANKING_DW.SP_LOAD_DAILY_TRANSACTIONS(p_batch_date, p_batch_id, p_rows_inse
 
 1. An `EXIT HANDLER FOR SQLEXCEPTION` sets `p_return_code = SQLCODE` and writes an `ERROR` row to `ETL_LOG`.
 2. Writes an `INFO` start row to `ETL_LOG`.
-3. **Reject:** staging rows for `p_batch_date` whose `ACCOUNT_ID` is not a current `DIM_ACCOUNT` row go to `STG_TRANSACTION_ERRORS` with `ERROR_REASON = 'INVALID_ACCOUNT'`.
+3. **Reject:** staging rows for `p_batch_date` whose `ACCOUNT_ID` is not a current `DIM_ACCOUNT` row go to `STG_TRANSACTION_ERRORS` with `ERROR_REASON = 'INVALID_ACCOUNT'`. The load in step 4 also inner-joins the current `DIM_CUSTOMER` row, so a row with a valid account but no current customer reaches neither table.
 4. **Load:** valid rows are inserted into `FACT_TRANSACTION`:
    - `ACCOUNT_KEY`, `PRODUCT_ID` and `BRANCH_ID` come from the current account; `CUSTOMER_KEY` comes from the current customer.
    - `DATE_KEY` = YYYYMMDD, and `TRANSACTION_TS` = date + time.
@@ -790,9 +790,12 @@ These issues surfaced while documenting the source objects. The SQL was **not ch
 | 3 | `SP_MONTHLY_SNAPSHOT` | `DAYS_IN_OVERDRAFT` counts transactions with a negative running balance, not days. `BASE_CURRENCY_CLOSING` is never populated. |
 | 4 | `SP_CUSTOMER_SCD2` | `QUALIFY ROW_NUMBER() OVER (PARTITION BY existing.CUSTOMER_ID ...)`: for brand-new customers `existing.CUSTOMER_ID` is NULL, so all new customers share one partition and only one is inserted per run. Partition by `stg.CUSTOMER_ID` instead. |
 | 5 | `SP_CUSTOMER_SCD2` | Change detection uses `<>` for most columns, so a change from or to NULL is not detected (only phone/e-mail are null-safe). |
-| 6 | `SP_LOAD_DAILY_TRANSACTIONS` | `EXCHANGE_RATE = ZEROIFNULL(fx.EXCHANGE_RATE)` and the FX join only targets non-NOK → NOK. Unless the rate table holds NOK→NOK rows, NOK transactions get `EXCHANGE_RATE = 0`, and a missing foreign rate yields `BASE_CURRENCY_AMOUNT = 0`. |
+| 6 | `SP_LOAD_DAILY_TRANSACTIONS` | `EXCHANGE_RATE = ZEROIFNULL(fx.EXCHANGE_RATE)`, with the FX join on `FROM_CURRENCY = CURRENCY_CODE AND TO_CURRENCY = 'NOK'`. NOK amounts are never converted, but their stored `EXCHANGE_RATE` is the NOK→NOK rate if one exists and 0 otherwise. A missing foreign rate yields `BASE_CURRENCY_AMOUNT = 0`. |
 | 7 | `SP_LOAD_DAILY_TRANSACTIONS` | `RUNNING_BALANCE`, `IS_FLAGGED` and `FLAG_REASON` are not loaded but are used downstream. `IS_INTERNATIONAL` is derived from currency, not from counterparty country. |
 | 8 | `DAILY_BALANCE_CHECK` | In the summary query, `QUALIFY ... PARTITION BY ft.ACCOUNT_KEY` is evaluated after `GROUP BY a.ACCOUNT_TYPE, a.CURRENCY_CODE`, so it cannot pick the latest row per account as intended. In the alert query, the `RUNNING_BALANCE < 0` filter runs before `QUALIFY`, so it returns the latest negative transaction rather than accounts whose final balance is negative. |
 | 9 | `VW_BRANCH_PERFORMANCE` | `CUMULATIVE_FEES_YTD` is not reset per year, and the `CSUM`/`MAVG` partitioning follows Teradata `GROUP BY` reset rules (see the view notes). |
 | 10 | `VW_CUSTOMER_360`, regulatory view, macros | Facts are joined to the **current** customer/account version by surrogate key. Transactions recorded against earlier SCD2 versions drop out after a customer or account changes. |
 | 11 | `DIM_CUSTOMER`, `DIM_ACCOUNT` | The UPI on the surrogate key plus `PARTITION BY` on a non-PI column is not valid Teradata DDL (a unique PI on a PPI table must include the partitioning column). This has no impact on the Snowflake target. |
+| 12 | `SP_LOAD_DAILY_TRANSACTIONS` | Rejects check only the account, but the load also requires a current customer. Staging rows with a valid account and no current `DIM_CUSTOMER` row are neither loaded nor rejected, so they are silently dropped. |
+| 13 | `VW_REGULATORY_LARGE_TRANSACTIONS` | Deduplication runs after the threshold filter. If a newer batch corrects a transaction below every threshold, the older reportable version is still returned. |
+| 14 | `AML_SCREENING` | `RAPID_MOVEMENT` compares dates, so a same-day debit that happened *before* the credit still matches. `NEW_CUSTOMER_INTL` includes customers onboarded exactly 90 days earlier, and also any onboarding date after `screening_date`. |

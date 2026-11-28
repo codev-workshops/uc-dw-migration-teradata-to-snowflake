@@ -30,7 +30,8 @@
  *   - REPORTING_CATEGORY (first match wins):
  *     THRESHOLD_EXCEEDED (>= 100,000), INTL_THRESHOLD (intl >= 25,000),
  *     FLAGGED_SUSPICIOUS (IS_FLAGGED = 1), otherwise REVIEW
- *   - Duplicates per TRANSACTION_ID resolved by highest ETL_BATCH_ID
+ *   - Duplicates per TRANSACTION_ID resolved by highest ETL_BATCH_ID among
+ *     rows that pass the inclusion filter (QUALIFY runs after WHERE)
  *
  * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
  *   - REPLACE VIEW -> CREATE OR REPLACE VIEW
