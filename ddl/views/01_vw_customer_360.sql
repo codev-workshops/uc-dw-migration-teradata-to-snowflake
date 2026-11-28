@@ -1,7 +1,50 @@
 /**********************************************************************
- * VW_CUSTOMER_360 — Customer 360 View
- * Aggregates customer, account, and transaction data
- * Uses Teradata-specific QUALIFY and ZEROIFNULL
+ * OBJECT    : BANKING_DW.VW_CUSTOMER_360
+ * TYPE      : View - customer 360
+ * FILE      : ddl/views/01_vw_customer_360.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Single-row-per-customer profile for relationship managers and analytics:
+ *   demographics, segment, risk, KYC, tenure, account counts, total balance
+ *   and last-90-day transaction activity.
+ *   Grain: one row per current, active customer.
+ *
+ * SOURCE OBJECTS
+ *   - DIM_CUSTOMER (current, active rows)
+ *   - DIM_ACCOUNT (current rows, joined on CUSTOMER_ID)
+ *   - FACT_MONTHLY_ACCOUNT_SNAPSHOT (latest CLOSING_BALANCE per account)
+ *   - FACT_TRANSACTION (last 90 days, joined on CUSTOMER_KEY)
+ *
+ * OUTPUT
+ *   - CUSTOMER_ID, FULL_NAME, CUSTOMER_SEGMENT, RISK_SCORE, CREDIT_RATING,
+ *     KYC_STATUS, ONBOARDING_DATE, TENURE_YEARS, TOTAL_ACCOUNTS,
+ *     ACTIVE_ACCOUNTS, TOTAL_BALANCE, TXN_COUNT_LAST_90_DAYS,
+ *     TXN_AMOUNT_LAST_90_DAYS, LAST_TXN_DATE, PRIMARY_CHANNEL, CITY,
+ *     COUNTRY_CODE
+ *
+ * PARAMETERS
+ *   None (view).
+ *
+ * KEY BUSINESS RULES
+ *   - Customer filter: CURRENT_FLAG = 'Y' and IS_ACTIVE = 1
+ *   - TENURE_YEARS = (CURRENT_DATE - ONBOARDING_DATE) / 365.25
+ *   - ACTIVE_ACCOUNTS counts ACCOUNT_STATUS = 'ACTIVE'
+ *   - TOTAL_BALANCE = sum of each current account's latest snapshot
+ *     CLOSING_BALANCE
+ *   - 90-day activity uses ABS(TRANSACTION_AMOUNT)
+ *   - PRIMARY_CHANNEL is simplified to MAX(CHANNEL), not the true mode
+ *   - Missing aggregates are reported as 0 (ZEROIFNULL)
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - REPLACE VIEW -> CREATE OR REPLACE VIEW
+ *   - LOCKING ROW FOR ACCESS -> remove (MVCC reads never block)
+ *   - SEL -> SELECT
+ *   - ZEROIFNULL -> supported (or COALESCE(x, 0))
+ *   - (FORMAT 'ZZZ,ZZZ,ZZ9.99') -> remove or TO_CHAR(x, '999,999,990.00')
+ *   - QUALIFY inside a correlated scalar subquery -> rewrite as a CTE that
+ *     picks the latest snapshot per ACCOUNT_KEY, then join
+ *   - DATE - DATE / DATE - 90 -> DATEDIFF('day', ...) / DATEADD('day', -90, ...)
  **********************************************************************/
 
 REPLACE VIEW BANKING_DW.VW_CUSTOMER_360 AS

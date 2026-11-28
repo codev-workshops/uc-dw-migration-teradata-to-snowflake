@@ -1,7 +1,59 @@
 /**********************************************************************
- * FACT_TRANSACTION — Daily Transaction Fact Table
- * Teradata MULTISET table with Partitioned Primary Index (PPI)
- * This is the largest table in the warehouse — uses PPI on TRANSACTION_DATE
+ * OBJECT    : BANKING_DW.FACT_TRANSACTION
+ * TYPE      : Table - transaction fact (largest table)
+ * FILE      : ddl/tables/06_fact_transaction.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Atomic record of every posted banking transaction (debits, credits,
+ *   transfers, fees, interest, reversals, adjustments) with channel,
+ *   merchant, counterparty, original and NOK base-currency amounts and AML
+ *   flags. Feeds the monthly snapshot, regulatory and AML reporting.
+ *   Grain: one row per transaction.
+ *
+ * SOURCE OBJECTS (LOADED BY)
+ *   - BANKING_DW.STG_TRANSACTIONS via SP_LOAD_DAILY_TRANSACTIONS
+ *     (keys resolved from DIM_ACCOUNT, DIM_CUSTOMER, FX from
+ *     DIM_EXCHANGE_RATES), driven by dml/scripts/bteq_daily_load.btq
+ *
+ * TARGET / DEPENDENT OBJECTS
+ *   - SP_MONTHLY_SNAPSHOT -> FACT_MONTHLY_ACCOUNT_SNAPSHOT
+ *   - VW_CUSTOMER_360, VW_REGULATORY_LARGE_TRANSACTIONS
+ *   - Macros AML_SCREENING, CUSTOMER_TXN_HISTORY, DAILY_BALANCE_CHECK
+ *
+ * KEYS AND PHYSICAL DESIGN
+ *   - Business key : TRANSACTION_ID (not declared unique, MULTISET)
+ *   - Foreign keys : ACCOUNT_KEY -> DIM_ACCOUNT, CUSTOMER_KEY -> DIM_CUSTOMER,
+ *     PRODUCT_ID -> DIM_PRODUCT, BRANCH_ID -> DIM_BRANCH,
+ *     DATE_KEY -> DIM_DATE
+ *   - NUPI PI_FACT_TXN on (ACCOUNT_KEY, TRANSACTION_DATE)
+ *   - PPI: RANGE_N on TRANSACTION_DATE, monthly, 2018-01-01 to 2030-12-31,
+ *     plus NO RANGE partition for out-of-range dates
+ *
+ * PARAMETERS
+ *   None (table DDL).
+ *
+ * KEY BUSINESS RULES
+ *   - TRANSACTION_TYPE: DEBIT, CREDIT, TRANSFER, FEE, INTEREST, REVERSAL,
+ *     ADJUSTMENT
+ *   - TRANSACTION_SUBTYPE: ATM_WITHDRAWAL, POS_PURCHASE, ONLINE_TRANSFER,
+ *     DIRECT_DEBIT, SALARY, STANDING_ORDER, CARD_PAYMENT, MOBILE_PAYMENT, VIPPS
+ *   - CHANNEL: BRANCH, ATM, ONLINE, MOBILE, POS, API
+ *   - TRANSACTION_CURRENCY: NOK (default), EUR, USD, GBP, SEK, DKK
+ *   - BASE_CURRENCY_AMOUNT = amount in NOK (used for all AML thresholds)
+ *   - IS_INTERNATIONAL / IS_FLAGGED are 0/1 flags, FLAG_REASON explains flag
+ *   - MERCHANT_CATEGORY holds the 4-character MCC code
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - CREATE MULTISET TABLE -> CREATE TABLE
+ *   - NO FALLBACK, NO BEFORE/AFTER JOURNAL, CHECKSUM, MERGEBLOCKRATIO -> remove
+ *   - PRIMARY INDEX (NUPI) -> no equivalent (distribution is automatic)
+ *   - PARTITION BY RANGE_N ... NO RANGE -> CLUSTER BY (TRANSACTION_DATE)
+ *     (micro-partition pruning replaces partition elimination)
+ *   - COLLECT STATISTICS incl. COLUMN (PARTITION) -> remove
+ *   - COMPRESS -> remove, DATE FORMAT -> DATE, BYTEINT -> NUMBER
+ *   - NOT CASESPECIFIC -> COLLATE 'en-ci' or UPPER()/LOWER()
+ *   - TIME(0), TIMESTAMP(6) -> TIME(0), TIMESTAMP_NTZ(6)
  **********************************************************************/
 
 CREATE MULTISET TABLE BANKING_DW.FACT_TRANSACTION, NO FALLBACK,

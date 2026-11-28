@@ -1,6 +1,50 @@
 /**********************************************************************
- * FACT_MONTHLY_ACCOUNT_SNAPSHOT — Month-End Balance Snapshot
- * Periodic snapshot fact table, one row per account per month
+ * OBJECT    : BANKING_DW.FACT_MONTHLY_ACCOUNT_SNAPSHOT
+ * TYPE      : Table - periodic snapshot fact
+ * FILE      : ddl/tables/07_fact_monthly_snapshot.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Month-end balance snapshot per account: opening/closing/average/min/max
+ *   balance, debit and credit totals and counts, interest, fees, overdraft
+ *   and dormancy indicators. Basis for branch performance and the Customer
+ *   360 balance.
+ *   Grain: one row per account per calendar month.
+ *
+ * SOURCE OBJECTS (LOADED BY)
+ *   - FACT_TRANSACTION, DIM_ACCOUNT and the prior month of this table via
+ *     SP_MONTHLY_SNAPSHOT (MERGE)
+ *
+ * TARGET / DEPENDENT OBJECTS
+ *   - VW_BRANCH_PERFORMANCE, VW_CUSTOMER_360 (latest CLOSING_BALANCE)
+ *
+ * KEYS AND PHYSICAL DESIGN
+ *   - Logical key : (ACCOUNT_KEY, SNAPSHOT_MONTH_KEY)
+ *   - Foreign keys: ACCOUNT_KEY -> DIM_ACCOUNT, CUSTOMER_KEY -> DIM_CUSTOMER,
+ *     PRODUCT_ID -> DIM_PRODUCT, BRANCH_ID -> DIM_BRANCH
+ *   - NUPI PI_MONTHLY_SNAP on (ACCOUNT_KEY, SNAPSHOT_MONTH_KEY)
+ *   - PPI: RANGE_N on SNAPSHOT_DATE, monthly, 2018-01-01 to 2030-12-31,
+ *     plus NO RANGE
+ *
+ * PARAMETERS
+ *   None (table DDL).
+ *
+ * KEY BUSINESS RULES
+ *   - SNAPSHOT_DATE = last day of the month, SNAPSHOT_MONTH_KEY = YYYYMM
+ *   - CLOSING_BALANCE = OPENING_BALANCE + TOTAL_CREDITS - TOTAL_DEBITS
+ *   - OPENING_BALANCE = prior month CLOSING_BALANCE (0 if none)
+ *   - Debits = DEBIT + FEE, credits = CREDIT + INTEREST
+ *   - DAYS_DORMANT = days in month when the account had no transactions
+ *   - Totals, counts, interest and fees default to 0, CURRENCY_CODE to NOK
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - CREATE MULTISET TABLE -> CREATE TABLE
+ *   - NO FALLBACK, NO BEFORE/AFTER JOURNAL, CHECKSUM, MERGEBLOCKRATIO -> remove
+ *   - PRIMARY INDEX (NUPI) -> no equivalent
+ *   - PARTITION BY RANGE_N ... NO RANGE -> CLUSTER BY (SNAPSHOT_DATE) or
+ *     (SNAPSHOT_MONTH_KEY)
+ *   - COLLECT STATISTICS incl. COLUMN (PARTITION) -> remove
+ *   - COMPRESS -> remove, DATE FORMAT -> DATE
  **********************************************************************/
 
 CREATE MULTISET TABLE BANKING_DW.FACT_MONTHLY_ACCOUNT_SNAPSHOT, NO FALLBACK,

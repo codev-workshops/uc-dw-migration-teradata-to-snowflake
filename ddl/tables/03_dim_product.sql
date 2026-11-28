@@ -1,6 +1,47 @@
 /**********************************************************************
- * DIM_PRODUCT — Banking Product Dimension
- * Teradata SET table with single-column primary index
+ * OBJECT    : BANKING_DW.DIM_PRODUCT
+ * TYPE      : Table - SCD Type 1 product dimension
+ * FILE      : ddl/tables/03_dim_product.sql
+ * SCHEMA    : BANKING_DW (retail banking data warehouse)
+ *
+ * PURPOSE
+ *   Catalog of banking products (deposits, lending, cards, investment,
+ *   insurance, payments) with pricing attributes (base rate, balance limits,
+ *   fee structure) and regulatory classification.
+ *   Grain: one row per product (SCD Type 1, overwritten in place).
+ *
+ * SOURCE OBJECTS (LOADED BY)
+ *   - Product reference data (seed: data/seed/dim_product_sample.csv)
+ *
+ * TARGET / DEPENDENT OBJECTS
+ *   - DIM_ACCOUNT.PRODUCT_ID, FACT_TRANSACTION.PRODUCT_ID,
+ *     FACT_MONTHLY_ACCOUNT_SNAPSHOT.PRODUCT_ID
+ *
+ * KEYS AND PHYSICAL DESIGN
+ *   - Primary key : PRODUCT_ID (natural key, no surrogate)
+ *   - UPI_PRODUCT_ID on PRODUCT_ID
+ *   - Secondary indexes: IDX_PROD_CODE (PRODUCT_CODE), IDX_PROD_CATEGORY
+ *   - No partitioning
+ *
+ * PARAMETERS
+ *   None (table DDL).
+ *
+ * KEY BUSINESS RULES
+ *   - PRODUCT_CATEGORY: DEPOSITS, LENDING, CARDS, INVESTMENT, INSURANCE,
+ *     PAYMENTS
+ *   - FEE_STRUCTURE: FIXED, TIERED, NONE, PERCENTAGE
+ *   - MIN_BALANCE and MONTHLY_FEE default 0
+ *   - IS_REGULATED default 1, REGULATORY_CODE identifies the regulation
+ *   - IS_ACTIVE default 1, DISCONTINUE_DATE set when retired
+ *
+ * TERADATA FEATURES REQUIRING SNOWFLAKE CONVERSION
+ *   - CREATE SET TABLE -> CREATE TABLE (dedupe in the load)
+ *   - NO FALLBACK, NO BEFORE/AFTER JOURNAL, CHECKSUM, MERGEBLOCKRATIO -> remove
+ *   - UNIQUE PRIMARY INDEX -> PRIMARY KEY (PRODUCT_ID), informational only
+ *   - Secondary INDEX definitions -> remove
+ *   - COMPRESS -> remove, DATE FORMAT -> DATE, BYTEINT -> NUMBER
+ *   - NOT CASESPECIFIC -> COLLATE 'en-ci' or UPPER()/LOWER()
+ *   - COLLECT STATISTICS -> remove
  **********************************************************************/
 
 CREATE SET TABLE BANKING_DW.DIM_PRODUCT, NO FALLBACK,
